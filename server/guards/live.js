@@ -13,18 +13,27 @@ export const WINNER = "learned";
 const EVERY_MS = 1000;
 /** Older than this, a verdict says nothing about now. */
 const STALE_S = 5;
-const PAGE_KB = 4;
+
+/** Sparks run 4 KB or 64 KB page kernels, and zoneinfo counts pages. A container shares the host's kernel. */
+export function kernelPageKb() {
+  try {
+    return Number(fs.readFileSync("/proc/self/smaps", "utf8").match(/^KernelPageSize:\s+(\d+) kB/m)[1]);
+  } catch {
+    return null;
+  }
+}
+const PAGE_KB = kernelPageKb();
 
 /** Free plus reclaimable file memory above the kernel's floor. MemAvailable understates it on a Spark. */
-export function roomGib(meminfo, zoneinfo) {
+export function roomGib(meminfo, zoneinfo, pageKb) {
   const kb = (name) => Number(meminfo.match(new RegExp(`^${name}:\\s+(\\d+)`, "m"))?.[1] ?? NaN);
   const floors = [...zoneinfo.matchAll(/^\s+min\s+(\d+)\s*$/gm)].map((m) => Number(m[1]));
-  if (!floors.length) return null;
-  const room = kb("MemFree") + kb("Active\\(file\\)") + kb("Inactive\\(file\\)") + kb("SReclaimable") - PAGE_KB * floors.reduce((a, b) => a + b, 0);
+  if (!floors.length || !pageKb) return null;
+  const room = kb("MemFree") + kb("Active\\(file\\)") + kb("Inactive\\(file\\)") + kb("SReclaimable") - pageKb * floors.reduce((a, b) => a + b, 0);
   return Number.isFinite(room) ? room / 1048576 : null;
 }
 
-export function readHost({ proc = process.env.HOST_PROC_PATH || "/proc", sys = process.env.HOST_SYS_PATH || "/sys" } = {}) {
+export function readHost({ proc = process.env.HOST_PROC_PATH || "/proc", sys = process.env.HOST_SYS_PATH || "/sys", pageKb = PAGE_KB } = {}) {
   const attempt = (read) => {
     try {
       return read();
@@ -40,7 +49,7 @@ export function readHost({ proc = process.env.HOST_PROC_PATH || "/proc", sys = p
   const temps = zones.filter((c) => Number.isFinite(c) && c > 0);
   return {
     hottestC: temps.length ? Math.max(...temps) : null,
-    roomGib: attempt(() => roomGib(fs.readFileSync(path.join(proc, "meminfo"), "utf8"), fs.readFileSync(path.join(proc, "zoneinfo"), "utf8"))),
+    roomGib: attempt(() => roomGib(fs.readFileSync(path.join(proc, "meminfo"), "utf8"), fs.readFileSync(path.join(proc, "zoneinfo"), "utf8"), pageKb)),
     unreadZones: zones.length - temps.length,
   };
 }
