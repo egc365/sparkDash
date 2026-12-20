@@ -33,13 +33,15 @@ export function readHost({ proc = process.env.HOST_PROC_PATH || "/proc", sys = p
     }
   };
   const thermal = path.join(sys, "class/thermal");
-  const temps = (attempt(() => fs.readdirSync(thermal)) ?? [])
-    .filter((name) => name.startsWith("thermal_zone"))
-    .map((name) => attempt(() => Number(fs.readFileSync(path.join(thermal, name, "temp"), "utf8")) / 1000))
-    .filter((c) => Number.isFinite(c) && c > 0);
+  const zone = (name, file) => attempt(() => fs.readFileSync(path.join(thermal, name, file), "utf8").trim());
+  const zones = (attempt(() => fs.readdirSync(thermal)) ?? [])
+    .filter((name) => name.startsWith("thermal_zone") && zone(name, "mode") !== "disabled")
+    .map((name) => Number(zone(name, "temp") || NaN) / 1000);
+  const temps = zones.filter((c) => Number.isFinite(c) && c > 0);
   return {
     hottestC: temps.length ? Math.max(...temps) : null,
     roomGib: attempt(() => roomGib(fs.readFileSync(path.join(proc, "meminfo"), "utf8"), fs.readFileSync(path.join(proc, "zoneinfo"), "utf8"))),
+    unreadZones: zones.length - temps.length,
   };
 }
 
@@ -61,7 +63,10 @@ export class GuardRunner {
     } catch {
       sample = { hottestC: null, roomGib: null };
     }
-    this._last = { t, sample, results: this._guards.map(({ plugin, guard }) => ({ id: plugin.id, ...guard.update({ t, ...sample }) })) };
+    this._last = { t, sample, results: this._guards.map(({ plugin, guard }) => {
+      const result = guard.update({ t, ...sample });
+      return { id: plugin.id, ...result, verdict: result.verdict === "run" && sample.unreadZones > 0 ? "unknown" : result.verdict };
+    }) };
   }
 
   start() {

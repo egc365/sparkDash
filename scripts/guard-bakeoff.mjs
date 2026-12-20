@@ -7,8 +7,11 @@
  *   1. choose on recordings before SPLIT, report on the later ones;
  *   2. a danger is caught when the guard is paused for the whole LEAD before it;
  *   3. among plugins within 1 point of the most caught, the least needless pausing wins.
- * `learned` was trained on the `choose` cases, so judge it only on `report` and `unseen`.
- * `unseen` repeats the report with climbs that speed up or move in steps, shapes no plugin was chosen or trained on.
+ * `learned` was trained on the `choose` cases, so it takes no part in step 1.
+ * `unseen` repeats the report with climbs that speed up or move in steps, shapes no plugin was trained on.
+ * `learned` was then picked after its `report` and `unseen` scores were known, so those are selection evidence.
+ * `final` was added after the plugins were frozen: new draws, and climbs that ease in, slip back halfway and go on.
+ *   Rule, fixed before its first run: `learned` stays only if its 95% interval lies wholly above the step 1 winner's.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -82,7 +85,8 @@ function noise(pool, rnd, length) {
   });
 }
 /** Danger climbs to the stop level; its safe twin levels off short of the hold level; a spike lasts 1 to 3 s. */
-function makeCase(leg, kind, pool, rnd, unseen = false) {
+function makeCase(leg, kind, pool, rnd, shape) {
+  const unseen = shape === "unseen";
   const between = (a, b) => a + (b - a) * rnd();
   const isHeat = leg === "heat";
   const sign = isHeat ? 1 : -1;
@@ -92,7 +96,8 @@ function makeCase(leg, kind, pool, rnd, unseen = false) {
   const climb = Math.ceil(Math.abs(top - base) / rate);
   const length = START + climb + (kind === "danger" ? 5 : 180) + (unseen ? STEP_S : 0);
   const speedsUp = unseen && rnd() < 0.5;
-  const moved = (k) => !unseen ? rate * k : speedsUp ? Math.abs(top - base) * (k / Math.max(1, climb)) ** 2.5 : rate * STEP_S * Math.floor(k / STEP_S);
+  const slipsBack = (p) => p * p * (3 - 2 * p) - 0.1 * Math.exp(-(((p - 0.5) / 0.05) ** 2));
+  const moved = (k) => shape === "final" ? Math.abs(top - base) * slipsBack(Math.min(1, k / Math.max(1, climb))) : !unseen ? rate * k : speedsUp ? Math.abs(top - base) * (k / Math.max(1, climb)) ** 2.5 : rate * STEP_S * Math.floor(k / STEP_S);
   const spikes = new Set();
   if (kind === "spike") for (let n = 0; n < 4; n++) {
     const s = Math.floor(between(20, length - 5));
@@ -121,6 +126,7 @@ function score(cases, pool) {
     for (const c of cases) {
       const paused = verdicts(plugin, c.leg, c.values);
       if (c.kind === "danger") {
+        if (c.event < 0) continue;
         tally[c.leg][1]++;
         if (paused.slice(c.event - LEAD, c.event + 1).every(Boolean)) tally[c.leg][0]++;
       } else {
@@ -140,14 +146,15 @@ function score(cases, pool) {
   });
 }
 const results = {}, data = {};
-for (const [i, [name, pool]] of Object.entries({ ...splits, unseen: splits.report }).entries()) {
+for (const [i, [name, pool]] of Object.entries({ ...splits, unseen: splits.report, final: splits.report }).entries()) {
   const rnd = random(20261220 + i);
-  const cases = ["heat", "memory"].flatMap((leg) => ["danger", "plateau", "spike"].flatMap((kind) => Array.from({ length: CASES }, () => makeCase(leg, kind, pool[leg], rnd, name === "unseen"))));
+  const cases = ["heat", "memory"].flatMap((leg) => ["danger", "plateau", "spike"].flatMap((kind) => Array.from({ length: CASES }, () => makeCase(leg, kind, pool[leg], rnd, name))));
   data[name] = cases;
   results[name] = score(cases, pool);
 }
-const best = Math.max(...results.choose.map((r) => r.caught));
-const winner = results.choose.filter((r) => r.caught >= best - 1).sort((a, b) => a.needless - b.needless)[0].id;
+const chosenFrom = results.choose.filter((r) => r.id !== "learned");
+const best = Math.max(...chosenFrom.map((r) => r.caught));
+const winner = chosenFrom.filter((r) => r.caught >= best - 1).sort((a, b) => a.needless - b.needless)[0].id;
 fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, "cases.json"), JSON.stringify({ lead: LEAD, limits: LIMITS, ...data }));
 fs.writeFileSync(path.join(out, "results.json"), JSON.stringify({ lead: LEAD, cases: CASES, skipped, winner, results }, null, 1));
@@ -156,4 +163,6 @@ for (const [name, table] of Object.entries(results)) {
   console.log(`\n${name}`);
   console.table(Object.fromEntries(table.sort((a, b) => b.caught - a.caught || a.needless - b.needless).map(({ id, ci95, ...r }) => [id, { ...r, ci95: ci95.join("-") }])));
 }
-console.log(`winner chosen on older recordings: ${winner}`);
+for (const [name, cases] of Object.entries(data)) console.log(`${name}: ${cases.filter((c) => c.kind === "danger" && c.event < 0).length} dangers never reached the stop level and are not scored`);
+const row = (id) => results.final.find((r) => r.id === id);
+console.log(`winner chosen on older recordings: ${winner}; learned stays: ${row("learned").ci95[0] > row(winner).ci95[1]}`);

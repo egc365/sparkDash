@@ -9,6 +9,9 @@ Format: version sections are listed newest first.
 
 ## [Unreleased]
 
+### Added
+- **Pause guards** (`GET /api/guard`). Once a second, Spark Dash reads this host's hottest thermal zone and its unified-memory room and answers `pause`, `run` or `unknown`, so a local model queue can hold a call before the machine overheats or runs out of memory. Thirteen detectors run side by side and one decides. A reading older than 5 s, or a sensor that cannot be read, is never reported as `run`. Linux hosts only. `scripts/guard-bakeoff.mjs` compares the detectors on your own recordings.
+
 ## [2.91.0] — 2026-11-22
 
 ### Changed

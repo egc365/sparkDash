@@ -25,11 +25,23 @@ test("room counts reclaimable file cache and subtracts the kernel floor", () => 
   assert.equal(roomGib(MEMINFO, ""), null);
 });
 
-test("the host reader takes the hottest working zone and reports missing files as null", (t) => {
+test("the host reader takes the hottest working zone and reports what it could not read", (t) => {
   const zone = (n) => `sys/class/thermal/thermal_zone${n}/temp`;
   const host = fakeHost(t, { "proc/meminfo": MEMINFO, "proc/zoneinfo": ZONEINFO, [zone(0)]: "61000\n", [zone(1)]: "74500\n", [zone(2)]: "bad\n" });
-  assert.deepEqual(readHost(host), { hottestC: 74.5, roomGib: 23 });
-  assert.deepEqual(readHost({ proc: "/nonexistent", sys: "/nonexistent" }), { hottestC: null, roomGib: null });
+  assert.deepEqual(readHost(host), { hottestC: 74.5, roomGib: 23, unreadZones: 1 });
+  fs.writeFileSync(path.join(host.sys, "class/thermal/thermal_zone2/mode"), "disabled\n");
+  assert.equal(readHost(host).unreadZones, 0);
+  assert.deepEqual(readHost({ proc: "/nonexistent", sys: "/nonexistent" }), { hottestC: null, roomGib: null, unreadZones: 0 });
+});
+
+test("a sensor that cannot be read turns run into unknown, but never hides a pause", () => {
+  const verdict = (hottestC) => {
+    const runner = new GuardRunner({ now: () => 0, read: () => ({ hottestC, roomGib: 30, unreadZones: 1 }) });
+    runner.tick();
+    return runner.status().verdict;
+  };
+  assert.equal(verdict(60), "unknown");
+  assert.equal(verdict(96), "pause");
 });
 
 test("the winner decides, and every plugin's call is shown", () => {

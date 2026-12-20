@@ -637,7 +637,6 @@ app.get("/api/model-prices", createModelPricesHandler());
 registerAlertRoutes(app, alertsRuntime);
 
 const guardRunner = new GuardRunner();
-guardRunner.start();
 registerGuardRoutes(app, guardRunner);
 
 // Never return SSH passwords in any response
@@ -2956,6 +2955,7 @@ if (!startupPreflight.fatal) {
     fleetEnergyRuntime.start();
     powerMeters.start();
     llmTokenRuntime.start();
+    if (process.platform === "linux") guardRunner.start();
   }
 } else {
   process.exitCode = 1;
@@ -3009,6 +3009,7 @@ async function shutdown(signal) {
     console.error("[sparkDash] failed to flush LLM daily history:", err.message);
   }
   llmTokenRuntime.stop();
+  guardRunner.stop();
   try {
     await occupancy.stop();
   } catch (err) {
