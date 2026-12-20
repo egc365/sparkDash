@@ -8,8 +8,8 @@ import path from "node:path";
 import { createGuard } from "./guard.js";
 import { GUARDS } from "./index.js";
 
-/** Chosen by scripts/guard-bakeoff.mjs on recordings made before 2026-12-18. */
-export const WINNER = "outlier";
+/** Most caught in scripts/guard-bakeoff.mjs, including on danger shapes it was not trained on. */
+export const WINNER = "learned";
 const EVERY_MS = 1000;
 /** Older than this, a verdict says nothing about now. */
 const STALE_S = 5;

@@ -7,6 +7,8 @@
  *   1. choose on recordings before SPLIT, report on the later ones;
  *   2. a danger is caught when the guard is paused for the whole LEAD before it;
  *   3. among plugins within 1 point of the most caught, the least needless pausing wins.
+ * `learned` was trained on the `choose` cases, so judge it only on `report` and `unseen`.
+ * `unseen` repeats the report with climbs that speed up or move in steps, shapes no plugin was chosen or trained on.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +19,7 @@ const [dir, out] = process.argv.slice(2);
 const SPLIT = Date.parse("2026-12-18T00:00:00-05:00") / 1000;
 const CASES = 400;
 const START = 120;
+const STEP_S = 15;
 const skipped = {};
 
 function rows(file) {
@@ -79,7 +82,7 @@ function noise(pool, rnd, length) {
   });
 }
 /** Danger climbs to the stop level; its safe twin levels off short of the hold level; a spike lasts 1 to 3 s. */
-function makeCase(leg, kind, pool, rnd) {
+function makeCase(leg, kind, pool, rnd, unseen = false) {
   const between = (a, b) => a + (b - a) * rnd();
   const isHeat = leg === "heat";
   const sign = isHeat ? 1 : -1;
@@ -87,14 +90,17 @@ function makeCase(leg, kind, pool, rnd) {
   const rate = Math.exp(isHeat ? between(Math.log(0.1), Math.log(3)) : between(Math.log(0.05), Math.log(2)));
   const top = kind === "danger" ? (isHeat ? 99 : 5) : kind === "plateau" ? (isHeat ? between(base, 81) : between(14, base)) : base;
   const climb = Math.ceil(Math.abs(top - base) / rate);
-  const length = START + climb + (kind === "danger" ? 5 : 180);
+  const length = START + climb + (kind === "danger" ? 5 : 180) + (unseen ? STEP_S : 0);
+  const speedsUp = unseen && rnd() < 0.5;
+  const moved = (k) => !unseen ? rate * k : speedsUp ? Math.abs(top - base) * (k / Math.max(1, climb)) ** 2.5 : rate * STEP_S * Math.floor(k / STEP_S);
   const spikes = new Set();
   if (kind === "spike") for (let n = 0; n < 4; n++) {
     const s = Math.floor(between(20, length - 5));
     for (let k = 0; k < 1 + Math.floor(rnd() * 3); k++) spikes.add(s + k);
   }
   const peak = isHeat ? between(86, 93) : between(9, 11.5);
-  const values = noise(pool, rnd, length).map((e, i) => spikes.has(i) ? peak : base + sign * Math.min(Math.abs(top - base), rate * Math.max(0, i - START)) + e);
+  const values = noise(pool, rnd, length).map((e, i) => spikes.has(i) ? peak : base + sign * Math.min(Math.abs(top - base), moved(Math.max(0, i - START))) + e);
+  if (!values.every(Number.isFinite)) throw new Error(`${leg} ${kind} case has a value that is not a number`);
   const stop = LIMITS[leg].stop;
   const event = kind === "danger" ? values.findIndex((v, i) => i >= START && (isHeat ? v >= stop : v < stop)) : -1;
   return { leg, kind, rate, values, event };
@@ -134,9 +140,9 @@ function score(cases, pool) {
   });
 }
 const results = {}, data = {};
-for (const [i, [name, pool]] of Object.entries(splits).entries()) {
+for (const [i, [name, pool]] of Object.entries({ ...splits, unseen: splits.report }).entries()) {
   const rnd = random(20261220 + i);
-  const cases = ["heat", "memory"].flatMap((leg) => ["danger", "plateau", "spike"].flatMap((kind) => Array.from({ length: CASES }, () => makeCase(leg, kind, pool[leg], rnd))));
+  const cases = ["heat", "memory"].flatMap((leg) => ["danger", "plateau", "spike"].flatMap((kind) => Array.from({ length: CASES }, () => makeCase(leg, kind, pool[leg], rnd, name === "unseen"))));
   data[name] = cases;
   results[name] = score(cases, pool);
 }
