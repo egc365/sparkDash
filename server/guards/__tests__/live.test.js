@@ -16,13 +16,15 @@ function fakeHost(t, files) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), text);
   }
-  return { proc: path.join(root, "proc"), sys: path.join(root, "sys") };
+  return { proc: path.join(root, "proc"), sys: path.join(root, "sys"), pageKb: 4 };
 }
 
 test("room counts reclaimable file cache and subtracts the kernel floor", () => {
-  assert.equal(roomGib(MEMINFO, ZONEINFO), 14 + 6 + 8 + 3 - 8);
-  assert.equal(roomGib("MemFree: 1 kB\n", ZONEINFO), null);
-  assert.equal(roomGib(MEMINFO, ""), null);
+  assert.equal(roomGib(MEMINFO, ZONEINFO, 4), 14 + 6 + 8 + 3 - 8);
+  assert.equal(roomGib(MEMINFO, ZONEINFO, 64), 14 + 6 + 8 + 3 - 128);
+  assert.equal(roomGib(MEMINFO, ZONEINFO, null), null);
+  assert.equal(roomGib("MemFree: 1 kB\n", ZONEINFO, 4), null);
+  assert.equal(roomGib(MEMINFO, "", 4), null);
 });
 
 test("the host reader takes the hottest working zone and reports what it could not read", (t) => {
