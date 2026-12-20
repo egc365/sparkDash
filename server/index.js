@@ -39,6 +39,7 @@ import { StorageManager } from "./storage/StorageManager.js";
 import { SudoVault } from "./storage/sudoVault.js";
 import { ElevatedDeleteAcks } from "./storage/ackStore.js";
 import { decryptSecret, encryptSecret } from "./secretsStore.js";
+import { GuardRunner, registerGuardRoutes } from "./guards/live.js";
 import { registerStorageRoutes } from "./storage/routes.js";
 import {
   backendForPort,
@@ -634,6 +635,9 @@ powerMeters.register(app);
 registerLlmTokenTotalsRoute(app, llmTokenLedger);
 app.get("/api/model-prices", createModelPricesHandler());
 registerAlertRoutes(app, alertsRuntime);
+
+const guardRunner = new GuardRunner();
+registerGuardRoutes(app, guardRunner);
 
 // Never return SSH passwords in any response
 app.get("/api/sparks", (_req, res) => {
@@ -2951,6 +2955,7 @@ if (!startupPreflight.fatal) {
     fleetEnergyRuntime.start();
     powerMeters.start();
     llmTokenRuntime.start();
+    if (process.platform === "linux") guardRunner.start();
   }
 } else {
   process.exitCode = 1;
@@ -3004,6 +3009,7 @@ async function shutdown(signal) {
     console.error("[sparkDash] failed to flush LLM daily history:", err.message);
   }
   llmTokenRuntime.stop();
+  guardRunner.stop();
   try {
     await occupancy.stop();
   } catch (err) {
